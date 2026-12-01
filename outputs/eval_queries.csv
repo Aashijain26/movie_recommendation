@@ -1,0 +1,21 @@
+query_id,query,category
+1,light-hearted sci-fi like Interstellar,hybrid_ref
+2,dark sci-fi with a mind-bending twist,semantic
+3,feel-good Hindi movie like 3 Idiots,multilingual_ref
+4,animated family adventure about friendship,semantic
+5,gritty crime thriller set in a big city,semantic
+6,romantic comedy with witty dialogue,genre
+7,epic fantasy war with dragons and magic,semantic
+8,inspiring sports drama based on true events,semantic
+9,psychological horror in an isolated place,semantic
+10,heist movie like Inception,hybrid_ref
+11,coming of age high school comedy,genre
+12,space survival mission gone wrong,semantic
+13,historical war drama about World War II,genre
+14,superhero origin story with humor,semantic
+15,mystery detective solving a serial murder,semantic
+16,time travel romance,semantic
+17,post apocalyptic survival father and child,semantic
+18,रोमांटिक कॉमेडी फिल्म,hindi
+19,अंतरिक्ष और समय यात्रा की विज्ञान कथा,hindi
+20,musical drama about chasing dreams,semantic

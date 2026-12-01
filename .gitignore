@@ -1,3 +1,11 @@
 venv/
+.venv/
 __pycache__/
 *.pyc
+*.pyo
+.env
+.pytest_cache/
+.DS_Store
+
+# Cached runtime artifacts (posters cache, optional large binaries)
+models/poster_cache.json
