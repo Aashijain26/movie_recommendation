@@ -11,7 +11,7 @@ Ask in **English or Hindi** (e.g., *"light-hearted sci-fi like Interstellar"*, *
 - **Query Understanding & Reference Blending**: Extracts optional language, genre, year range, and `"like <movie>"` references (via Gemini API or rule-based fallback), blending reference movie embeddings into the search vector.
 - **Hybrid Ranking**: Combines semantic similarity, genre/keyword overlap, and IMDB-style weighted ratings (`0.6 / 0.2 / 0.2` default, adjustable via sidebar sliders).
 - **Grounded LLM Explanations**: Generates a concise, factual `"Why this movie?"` explanation per recommendation using Gemini API (with a template fallback when no key is set), cached on disk.
-- **TMDB Posters + "More Like This"**: Fetches and caches movie posters via TMDB API (with PIL placeholder fallback) and supports one-click item-to-item similarity.
+- **TMDB Posters + Streaming Availability + "More Like This"**: Fetches and caches movie posters and regional streaming/rent providers (Netflix, Prime Video, Hotstar, etc.) via TMDB API and supports one-click item-to-item similarity.
 - **Reproducible Evaluation**: `src/evaluate.py` compares **TF-IDF**, **Embeddings-only**, and **Hybrid** across 20 diverse queries using Precision@5.
 
 ---
@@ -47,6 +47,7 @@ movie/
 │   ├── ranking.py          # Weighted ratings, overlap & hybrid scoring
 │   ├── llm.py              # Query parsing & grounded explanations
 │   ├── posters.py          # TMDB poster API + PIL placeholder fallback
+│   ├── providers.py        # TMDB Watch Providers (streaming/rent by region)
 │   └── evaluate.py         # 3-method Precision@5 evaluation pipeline
 ├── tests/                  # pytest unit tests for data_prep and ranking
 ├── data/                   # Raw TMDB CSVs & cleaned movies_clean.csv

@@ -47,25 +47,33 @@ GENRE_KEYWORD_MAP: dict[str, str] = {
     "romcom": "Romance",
     "romantic": "Romance",
     "romance": "Romance",
+    "रोमांटिक": "Romance",
+    "प्यार": "Romance",
     "comedy": "Comedy",
+    "कॉमेडी": "Comedy",
     "funny": "Comedy",
     "feel-good": "Comedy",
     "action": "Action",
+    "एक्शन": "Action",
     "adventure": "Adventure",
     "animation": "Animation",
     "animated": "Animation",
     "crime": "Crime",
     "documentary": "Documentary",
     "drama": "Drama",
+    "ड्रामा": "Drama",
     "family": "Family",
+    "परिवार": "Family",
     "fantasy": "Fantasy",
     "history": "History",
     "horror": "Horror",
+    "हॉरर": "Horror",
     "scary": "Horror",
     "music": "Music",
     "musical": "Music",
     "mystery": "Mystery",
     "thriller": "Thriller",
+    "थ्रिलर": "Thriller",
     "suspense": "Thriller",
     "war": "War",
     "western": "Western",
@@ -102,10 +110,13 @@ def _rule_based_parse_query(query: str) -> QueryFilters:
     q_lower = query.lower().strip()
 
     language = None
-    for kw, code in LANGUAGE_KEYWORDS.items():
-        if kw in q_lower:
-            language = code
-            break
+    if re.search(r"[\u0900-\u097F]", query):
+        language = "hi"
+    else:
+        for kw, code in LANGUAGE_KEYWORDS.items():
+            if kw in q_lower:
+                language = code
+                break
 
     genres: list[str] = []
     for kw, genre_name in GENRE_KEYWORD_MAP.items():

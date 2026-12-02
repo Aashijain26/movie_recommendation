@@ -141,6 +141,8 @@ def prepare_movies_dataframe(
     merged["tagline"] = merged.get("tagline", pd.Series("", index=merged.index)).fillna("").astype(str).str.strip()
 
     merged["combined_text"] = merged.apply(build_combined_text, axis=1)
+    if "poster_url" not in merged.columns:
+        merged["poster_url"] = ""
 
     keep_cols = [
         "id",
@@ -159,11 +161,58 @@ def prepare_movies_dataframe(
         "keywords",
         "cast",
         "director",
+        "poster_url",
         "combined_text",
     ]
     available_cols = [c for c in keep_cols if c in merged.columns]
     result = merged[available_cols].reset_index(drop=True)
     return result
+
+
+def normalize_extra_dataframe(extra_df: pd.DataFrame, default_lang: str = "hi") -> pd.DataFrame:
+    """Normalize an external CSV (TMDB Discover or Kaggle Bollywood/Indian dataset)
+    into the same schema as `prepare_movies_dataframe`.
+    """
+    df = extra_df.copy()
+    col_lower = {c.lower().strip(): c for c in df.columns}
+
+    def _pick(*names: str, default: Any = "") -> pd.Series:
+        for n in names:
+            if n in col_lower:
+                return df[col_lower[n]]
+        return pd.Series(default, index=df.index)
+
+    out = pd.DataFrame(index=df.index)
+    out["title"] = _pick("title", "movie_name", "name", "movie", default="").fillna("").astype(str).str.strip()
+    out["original_title"] = _pick("original_title", "title", "movie_name", default="").fillna("").astype(str).str.strip()
+    out["original_language"] = _pick("original_language", "language", default=default_lang).fillna(default_lang).astype(str).str.strip()
+    out["overview"] = _pick("overview", "plot", "story", "description", "summary", default="").fillna("").astype(str).str.strip()
+    out["tagline"] = _pick("tagline", default="").fillna("").astype(str).str.strip()
+    out["release_date"] = _pick("release_date", default="").fillna("").astype(str).str.strip()
+
+    raw_year = _pick("release_year", "year", default=0)
+    parsed_years = pd.to_numeric(raw_year.astype(str).str.extract(r"(\d{4})")[0], errors="coerce").fillna(0).astype(int)
+    date_years = out["release_date"].apply(extract_year)
+    out["release_year"] = parsed_years.where(parsed_years > 0, date_years)
+
+    out["runtime"] = pd.to_numeric(_pick("runtime", "duration", default=0), errors="coerce").fillna(0.0)
+    out["vote_average"] = pd.to_numeric(_pick("vote_average", "rating", "imdb_rating", default=0.0), errors="coerce").fillna(0.0)
+    out["vote_count"] = pd.to_numeric(_pick("vote_count", "votes", "num_votes", default=50.0), errors="coerce").fillna(50.0)
+    out["popularity"] = pd.to_numeric(_pick("popularity", default=10.0), errors="coerce").fillna(10.0)
+    out["genres"] = _pick("genres", "genre", default="").fillna("").astype(str).str.replace("|", ", ", regex=False).str.strip()
+    out["keywords"] = _pick("keywords", default="").fillna("").astype(str).str.strip()
+    out["cast"] = _pick("cast", "actors", "stars", default="").fillna("").astype(str).str.strip()
+    out["director"] = _pick("director", "directors", default="").fillna("").astype(str).str.strip()
+    out["poster_url"] = _pick("poster_url", "poster", "poster_path", default="").fillna("").astype(str).str.strip()
+
+    raw_id = pd.to_numeric(_pick("id", "tmdb_id", "movie_id", default=0), errors="coerce").fillna(0).astype(int)
+    # Assign deterministic negative/high synthetic IDs if source has no TMDB numeric ID
+    fallback_ids = pd.Series([9000000 + i for i in range(len(out))], index=out.index)
+    out["id"] = raw_id.where(raw_id > 0, fallback_ids)
+
+    out = out[(out["overview"] != "") & (out["title"] != "")].copy()
+    out["combined_text"] = out.apply(build_combined_text, axis=1)
+    return out.reset_index(drop=True)
 
 
 def run_data_prep(
@@ -182,6 +231,28 @@ def run_data_prep(
     movies_df = pd.read_csv(movies_path)
     credits_df = pd.read_csv(credits_path)
     clean_df = prepare_movies_dataframe(movies_df, credits_df)
+
+    # Merge any extra TMDB or Kaggle CSVs found in data/
+    extra_frames = [clean_df]
+    ignored = {movies_path.name, credits_path.name, output_path.name}
+    for csv_file in sorted(DATA_DIR.glob("*.csv")):
+        if csv_file.name in ignored:
+            continue
+        try:
+            raw_extra = pd.read_csv(csv_file)
+            norm_extra = normalize_extra_dataframe(raw_extra)
+            if not norm_extra.empty:
+                extra_frames.append(norm_extra)
+                print(f"Merged {len(norm_extra)} movies from {csv_file.name}")
+        except Exception as exc:
+            print(f"Skipping {csv_file.name}: {exc}")
+
+    if len(extra_frames) > 1:
+        clean_df = pd.concat(extra_frames, ignore_index=True)
+        clean_df = clean_df.drop_duplicates(subset=["id"], keep="first")
+        clean_df = clean_df.drop_duplicates(
+            subset=["title", "release_year"], keep="first"
+        ).reset_index(drop=True)
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     clean_df.to_csv(output_path, index=False)

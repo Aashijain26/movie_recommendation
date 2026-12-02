@@ -7,5 +7,6 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 
-# Cached runtime artifacts (posters cache, optional large binaries)
+# Cached runtime artifacts (posters/providers cache, optional large binaries)
 models/poster_cache.json
+models/provider_cache.json

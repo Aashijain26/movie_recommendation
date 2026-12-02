@@ -37,29 +37,51 @@ def _save_poster_cache(cache: dict[str, str | None]) -> None:
         pass
 
 
-def get_poster_url(movie_id: int) -> str | None:
-    """Fetch and cache the TMDB poster URL for `movie_id`, or return None."""
+def get_poster_url(
+    movie_id: int, title: str = "", year: int | str = ""
+) -> str | None:
+    """Fetch and cache the TMDB poster URL for `movie_id`, with title-search fallback."""
     key = str(movie_id)
     cache = _load_poster_cache()
-    if key in cache:
+    if key in cache and cache[key]:
         return cache[key]
 
     api_key = os.getenv("TMDB_API_KEY", "").strip()
     if not api_key:
         return None
 
+    full_url: str | None = None
     url = f"https://api.themoviedb.org/3/movie/{movie_id}"
     try:
         resp = requests.get(url, params={"api_key": api_key}, timeout=4.0)
         if resp.status_code == 200:
             poster_path = resp.json().get("poster_path")
-            full_url = f"{TMDB_IMAGE_BASE}{poster_path}" if poster_path else None
-            cache[key] = full_url
-            _save_poster_cache(cache)
-            return full_url
+            if poster_path:
+                full_url = f"{TMDB_IMAGE_BASE}{poster_path}"
     except Exception:
         pass
-    return None
+
+    # Fallback: search TMDB by title (+ year) if ID lookup failed or lacked a poster
+    if full_url is None and title:
+        try:
+            params: dict[str, str] = {"api_key": api_key, "query": title}
+            if year and str(year).isdigit() and int(year) > 0:
+                params["year"] = str(year)
+            s_resp = requests.get(
+                "https://api.themoviedb.org/3/search/movie", params=params, timeout=4.0
+            )
+            if s_resp.status_code == 200:
+                for item in s_resp.json().get("results", []):
+                    if item.get("poster_path"):
+                        full_url = f"{TMDB_IMAGE_BASE}{item['poster_path']}"
+                        break
+        except Exception:
+            pass
+
+    if key not in cache or full_url is not None:
+        cache[key] = full_url
+        _save_poster_cache(cache)
+    return full_url
 
 
 def make_placeholder_poster(title: str, year: int | str = "", genres: str = "") -> Image.Image:
