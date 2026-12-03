@@ -1,4 +1,4 @@
-# 🎬 Conversational Movie Recommender
+# 🎬 Movie Recommendation
 
 A semantic, multilingual movie recommendation system built with **Sentence Transformers**, **FAISS**, **Hybrid Ranking**, **Google Gemini**, and **Streamlit**.  
 Ask in **English or Hindi** (e.g., *"light-hearted sci-fi like Interstellar"*, *"feel-good Hindi movie like 3 Idiots"*, or *"रोमांटिक कॉमेडी फिल्म"*) and receive ranked recommendations with posters, score breakdowns, and grounded one-sentence explanations.

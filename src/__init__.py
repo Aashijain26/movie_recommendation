@@ -1,1 +1,1 @@
-"""Conversational Movie Recommender package."""
+"""Movie Recommendation package."""

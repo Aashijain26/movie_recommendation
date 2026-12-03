@@ -1,4 +1,4 @@
-"""Streamlit UI for the Conversational Movie Recommender."""
+"""Streamlit UI for Movie Recommendation."""
 
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ from src.search import (
 load_dotenv()
 
 st.set_page_config(
-    page_title="Conversational Movie Recommender",
+    page_title="Movie Recommendation",
     page_icon="🎬",
     layout="wide",
 )
@@ -245,7 +245,7 @@ def render_movie_card(
 
 
 def main() -> None:
-    st.title("🎬 Conversational Movie Recommender")
+    st.title("🎬 Movie Recommendation")
     st.markdown(
         "Ask in **English or Hindi** — describe a mood, plot, or say *\"like Interstellar\"* "
         "to get semantically ranked movies with grounded explanations."
@@ -359,7 +359,7 @@ def main() -> None:
 
     tab_search, tab_tot, tab_group = st.tabs(
         [
-            "🔍 Conversational Search",
+            "🔍 Movie Recommendation",
             "🧠 Tip-of-the-Tongue (Plot Memory)",
             "🍿 Group Movie Night",
         ]
