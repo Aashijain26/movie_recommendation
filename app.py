@@ -53,6 +53,12 @@ EXAMPLE_QUERIES = [
     "रोमांटिक कॉमेडी फिल्म",
 ]
 
+TOT_EXAMPLE_QUERIES = [
+    "a guy wakes up every day in the same day and relives it",
+    "a man lives inside a fake TV show town without knowing everyone is an actor",
+    "three engineering college friends and one runs away to become a photographer",
+]
+
 
 @st.cache_data(show_spinner=False)
 def get_movies_df() -> tuple[pd.DataFrame, pd.Series]:
@@ -112,6 +118,8 @@ def render_movie_card(
     idx_pos: int,
     watch_region: str = "IN",
     enriched: dict | None = None,
+    key_prefix: str = "search",
+    full_overview: bool = False,
 ) -> None:
     """Render a single movie recommendation card with poster and explanation."""
     with st.container(border=True):
@@ -166,7 +174,11 @@ def render_movie_card(
                 st.markdown(" | ".join(credits_parts))
 
             overview = str(row.get("overview", ""))
-            snippet = overview[:240] + "..." if len(overview) > 240 else overview
+            snippet = (
+                overview
+                if full_overview or len(overview) <= 240
+                else overview[:240] + "..."
+            )
             st.write(snippet)
 
             if providers["flatrate"]:
@@ -189,7 +201,7 @@ def render_movie_card(
                 st.write("")
                 if st.button(
                     "More like this",
-                    key=f"more_like_{movie_id}_{idx_pos}",
+                    key=f"more_like_{key_prefix}_{movie_id}_{idx_pos}",
                     width="stretch",
                 ):
                     st.session_state["more_like_idx"] = int(row["df_index"])
@@ -259,41 +271,19 @@ def main() -> None:
     # Session state initialization
     if "query_text" not in st.session_state:
         st.session_state["query_text"] = ""
+    if "tot_query_text" not in st.session_state:
+        st.session_state["tot_query_text"] = ""
     if "more_like_idx" not in st.session_state:
-        st.session_state["more_like_idx"] = None
-
-    # Example query buttons
-    st.caption("Try an example:")
-    ex_cols = st.columns(len(EXAMPLE_QUERIES))
-    for i, ex in enumerate(EXAMPLE_QUERIES):
-        if ex_cols[i].button(ex, key=f"ex_{i}", width="stretch"):
-            st.session_state["query_text"] = ex
-            st.session_state["more_like_idx"] = None
-            st.rerun()
-
-    # Search bar
-    with st.form("search_form", clear_on_submit=False):
-        q_col, btn_col = st.columns([5, 1])
-        query_input = q_col.text_input(
-            "What are you in the mood to watch?",
-            value=st.session_state["query_text"],
-            placeholder="e.g., feel-good Hindi movie like 3 Idiots, or dark sci-fi with a twist",
-            label_visibility="collapsed",
-        )
-        submitted = btn_col.form_submit_button("Recommend", type="primary", width="stretch")
-
-    if submitted:
-        st.session_state["query_text"] = query_input.strip()
         st.session_state["more_like_idx"] = None
 
     weights = RankingWeights(similarity=w_sim, overlap=w_ov, rating=w_rat)
 
-    # Mode A: Item-to-item "More like this"
+    # Mode A: Item-to-item "More like this" (works across both tabs)
     if st.session_state.get("more_like_idx") is not None:
         ref_idx = int(st.session_state["more_like_idx"])
         ref_title = st.session_state.get("more_like_title", df.iloc[ref_idx]["title"])
         st.subheader(f"Movies similar to: {ref_title}")
-        if st.button("← Back to text search"):
+        if st.button("← Back to search"):
             st.session_state["more_like_idx"] = None
             st.rerun()
 
@@ -328,89 +318,199 @@ def main() -> None:
                 zip(results.iterrows(), enriched_list), start=1
             ):
                 render_movie_card(
-                    row, pos, watch_region=watch_region, enriched=enr
+                    row, pos, watch_region=watch_region, enriched=enr, key_prefix="sim"
                 )
         return
 
-    # Mode B: Natural-language query search
-    active_query = st.session_state.get("query_text", "").strip()
-    if not active_query:
-        st.info("Enter a movie description above or click one of the example queries to begin.")
-        return
+    tab_search, tab_tot = st.tabs(
+        ["🔍 Conversational Search", "🧠 Tip-of-the-Tongue (Plot Memory)"]
+    )
 
-    with st.spinner("Understanding query and searching 4,799 movies..."):
-        parsed = parse_query(active_query)
-        q_vec = encode_query(parsed.semantic_query or active_query, model)
+    with tab_search:
+        # Example query buttons
+        st.caption("Try an example:")
+        ex_cols = st.columns(len(EXAMPLE_QUERIES))
+        for i, ex in enumerate(EXAMPLE_QUERIES):
+            if ex_cols[i].button(ex, key=f"ex_{i}", width="stretch"):
+                st.session_state["query_text"] = ex
+                st.session_state["more_like_idx"] = None
+                st.rerun()
 
-        ref_note = None
-        if parsed.reference_movie:
-            ref_idx = find_movie_index(df, parsed.reference_movie)
-            if ref_idx is not None:
-                q_vec = blend_query_with_movie(q_vec, embeddings[ref_idx], movie_weight=0.35)
-                ref_note = str(df.iloc[ref_idx]["title"])
+        # Search bar
+        with st.form("search_form", clear_on_submit=False):
+            q_col, btn_col = st.columns([5, 1])
+            query_input = q_col.text_input(
+                "What are you in the mood to watch?",
+                value=st.session_state["query_text"],
+                placeholder="e.g., feel-good Hindi movie like 3 Idiots, or dark sci-fi with a twist",
+                label_visibility="collapsed",
+            )
+            submitted = btn_col.form_submit_button("Recommend", type="primary", width="stretch")
 
-        # Combine sidebar filters with query-extracted filters (sidebar takes precedence)
-        eff_lang = selected_lang if selected_lang != "All" else parsed.language
-        eff_genres = selected_genres if selected_genres else parsed.genres
-        eff_years = selected_years if selected_years != (min_yr, max_yr) else parsed.year_range
+        if submitted:
+            st.session_state["query_text"] = query_input.strip()
+            st.session_state["more_like_idx"] = None
 
-        # Retrieve full pool when filtering by language so smaller languages (e.g. hi) are never starved
-        pool_k = len(df) if eff_lang else (400 if (eff_genres or eff_years) else 50)
-        cand_idx, cand_sims = semantic_search(q_vec, index, top_k=pool_k)
+        active_query = st.session_state.get("query_text", "").strip()
+        if not active_query:
+            st.info("Enter a movie description above or click one of the example queries to begin.")
+        else:
+            with st.spinner(f"Understanding query and searching {len(df):,} movies..."):
+                parsed = parse_query(active_query)
+                q_vec = encode_query(parsed.semantic_query or active_query, model)
 
-        filtered_idx, filtered_sims = filter_candidates(
-            df,
-            cand_idx,
-            cand_sims,
-            language=eff_lang,
-            genres=eff_genres or None,
-            year_range=eff_years,
+                ref_note = None
+                if parsed.reference_movie:
+                    ref_idx = find_movie_index(df, parsed.reference_movie)
+                    if ref_idx is not None:
+                        q_vec = blend_query_with_movie(q_vec, embeddings[ref_idx], movie_weight=0.35)
+                        ref_note = str(df.iloc[ref_idx]["title"])
+
+                # Combine sidebar filters with query-extracted filters (sidebar takes precedence)
+                eff_lang = selected_lang if selected_lang != "All" else parsed.language
+                eff_genres = selected_genres if selected_genres else parsed.genres
+                eff_years = selected_years if selected_years != (min_yr, max_yr) else parsed.year_range
+
+                # Retrieve full pool when filtering by language so smaller languages (e.g. hi) are never starved
+                pool_k = len(df) if eff_lang else (400 if (eff_genres or eff_years) else 50)
+                cand_idx, cand_sims = semantic_search(q_vec, index, top_k=pool_k)
+
+                filtered_idx, filtered_sims = filter_candidates(
+                    df,
+                    cand_idx,
+                    cand_sims,
+                    language=eff_lang,
+                    genres=eff_genres or None,
+                    year_range=eff_years,
+                )
+
+                # Keep top 50 filtered candidates for hybrid ranking
+                filtered_idx, filtered_sims = filtered_idx[:50], filtered_sims[:50]
+
+                # Graceful fallback if strict auto-extracted filters return too few results
+                fallback_used = False
+                if len(filtered_idx) < num_results and selected_lang == "All" and not selected_genres and selected_years == (min_yr, max_yr):
+                    filtered_idx, filtered_sims = cand_idx[:50], cand_sims[:50]
+                    fallback_used = True
+
+                results = rank_candidates(
+                    df,
+                    filtered_idx,
+                    filtered_sims,
+                    query=active_query,
+                    weights=weights,
+                    extra_genres=parsed.genres,
+                    top_n=num_results,
+                    norm_ratings=norm_ratings,
+                )
+
+            # Show extracted query understanding badges
+            badges = []
+            if parsed.language:
+                badges.append(f"Language: `{parsed.language}`")
+            if parsed.genres:
+                badges.append(f"Genres: `{', '.join(parsed.genres)}`")
+            if parsed.year_range:
+                badges.append(f"Years: `{parsed.year_range[0]}–{parsed.year_range[1]}`")
+            if ref_note:
+                badges.append(f"Blended with: `{ref_note}`")
+            if badges:
+                st.caption("What we understood from your search → " + "  |  ".join(badges))
+            if fallback_used:
+                st.caption("ℹ️ Few exact filter matches; showing top meaning matches.")
+
+            if results.empty:
+                st.warning("No movies matched your filters. Try broadening your sidebar filters.")
+            else:
+                with st.spinner("Loading posters, streaming info, and explanations..."):
+                    enriched_list = _enrich_results(results, active_query, watch_region)
+                for pos, ((_, row), enr) in enumerate(
+                    zip(results.iterrows(), enriched_list), start=1
+                ):
+                    render_movie_card(
+                        row, pos, watch_region=watch_region, enriched=enr, key_prefix="search"
+                    )
+
+    with tab_tot:
+        st.markdown(
+            "Forgot a movie's name? Describe a **scene, plot twist, or vague memory** "
+            "and we'll search movie plots directly to find the title."
         )
+        st.caption("Try a vague memory:")
+        tot_cols = st.columns(len(TOT_EXAMPLE_QUERIES))
+        for i, ex in enumerate(TOT_EXAMPLE_QUERIES):
+            if tot_cols[i].button(ex, key=f"tot_ex_{i}", width="stretch"):
+                st.session_state["tot_query_text"] = ex
+                st.rerun()
 
-        # Keep top 50 filtered candidates for hybrid ranking
-        filtered_idx, filtered_sims = filtered_idx[:50], filtered_sims[:50]
+        with st.form("tot_form", clear_on_submit=False):
+            tot_col, tot_btn_col = st.columns([5, 1])
+            tot_input = tot_col.text_input(
+                "Describe what you remember from the movie",
+                value=st.session_state["tot_query_text"],
+                placeholder="e.g., a guy wakes up every day in the same day and relives it",
+                label_visibility="collapsed",
+            )
+            tot_submitted = tot_btn_col.form_submit_button(
+                "Find Movie", type="primary", width="stretch"
+            )
 
-        # Graceful fallback if strict auto-extracted filters return too few results
-        fallback_used = False
-        if len(filtered_idx) < num_results and selected_lang == "All" and not selected_genres and selected_years == (min_yr, max_yr):
-            filtered_idx, filtered_sims = cand_idx[:50], cand_sims[:50]
-            fallback_used = True
+        if tot_submitted:
+            st.session_state["tot_query_text"] = tot_input.strip()
 
-        results = rank_candidates(
-            df,
-            filtered_idx,
-            filtered_sims,
-            query=active_query,
-            weights=weights,
-            extra_genres=parsed.genres,
-            top_n=num_results,
-            norm_ratings=norm_ratings,
-        )
+        active_tot = st.session_state.get("tot_query_text", "").strip()
+        if not active_tot:
+            st.info("Describe any scene or plot detail above (or click an example) to identify the movie.")
+        else:
+            with st.spinner("Searching movie plots for your memory..."):
+                tot_vec = encode_query(active_tot, model)
+                has_sidebar_filter = (
+                    selected_lang != "All"
+                    or bool(selected_genres)
+                    or selected_years != (min_yr, max_yr)
+                )
+                pool_k = len(df) if selected_lang != "All" else (400 if has_sidebar_filter else 50)
+                cand_idx, cand_sims = semantic_search(tot_vec, index, top_k=pool_k)
 
-    # Show extracted query understanding badges
-    badges = []
-    if parsed.language:
-        badges.append(f"Language: `{parsed.language}`")
-    if parsed.genres:
-        badges.append(f"Genres: `{', '.join(parsed.genres)}`")
-    if parsed.year_range:
-        badges.append(f"Years: `{parsed.year_range[0]}–{parsed.year_range[1]}`")
-    if ref_note:
-        badges.append(f"Blended with: `{ref_note}`")
-    if badges:
-        st.caption("What we understood from your search → " + "  |  ".join(badges))
-    if fallback_used:
-        st.caption("ℹ️ Few exact filter matches in TMDB 5000; showing top meaning matches.")
+                if has_sidebar_filter:
+                    cand_idx, cand_sims = filter_candidates(
+                        df,
+                        cand_idx,
+                        cand_sims,
+                        language=None if selected_lang == "All" else selected_lang,
+                        genres=selected_genres or None,
+                        year_range=selected_years,
+                    )
 
-    if results.empty:
-        st.warning("No movies matched your filters. Try broadening your sidebar filters.")
-    else:
-        with st.spinner("Loading posters, streaming info, and explanations..."):
-            enriched_list = _enrich_results(results, active_query, watch_region)
-        for pos, ((_, row), enr) in enumerate(
-            zip(results.iterrows(), enriched_list), start=1
-        ):
-            render_movie_card(row, pos, watch_region=watch_region, enriched=enr)
+                # Prioritize plot similarity heavily for Tip-of-the-Tongue matching
+                plot_weights = RankingWeights(similarity=0.85, overlap=0.05, rating=0.10)
+                tot_results = rank_candidates(
+                    df,
+                    cand_idx[:50],
+                    cand_sims[:50],
+                    query=active_tot,
+                    weights=plot_weights,
+                    top_n=num_results,
+                    norm_ratings=norm_ratings,
+                )
+
+            if tot_results.empty:
+                st.warning("No matching plots found with current sidebar filters.")
+            else:
+                st.success("Top plot matches — could it be one of these?")
+                with st.spinner("Loading posters, streaming info, and plot explanations..."):
+                    tot_enriched = _enrich_results(tot_results, active_tot, watch_region)
+                for pos, ((_, row), enr) in enumerate(
+                    zip(tot_results.iterrows(), tot_enriched), start=1
+                ):
+                    render_movie_card(
+                        row,
+                        pos,
+                        watch_region=watch_region,
+                        enriched=enr,
+                        key_prefix="tot",
+                        full_overview=True,
+                    )
 
 
 if __name__ == "__main__":
