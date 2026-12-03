@@ -21,7 +21,13 @@ from src.embeddings import (
     load_embedding_model,
     load_embeddings_and_index,
 )
-from src.llm import TMDB_GENRES, explain_recommendation, parse_query
+from src.group import rank_group_candidates
+from src.llm import (
+    TMDB_GENRES,
+    explain_group_compromise,
+    explain_recommendation,
+    parse_query,
+)
 from src.posters import get_poster_url, make_placeholder_poster
 from src.providers import SUPPORTED_REGIONS, get_watch_providers
 from src.ranking import (
@@ -51,12 +57,18 @@ EXAMPLE_QUERIES = [
     "dark sci-fi with a mind-bending twist",
     "animated family adventure about friendship",
     "रोमांटिक कॉमेडी फिल्म",
+    "gritty crime thriller like Inception",
+    "inspiring Hindi sports drama",
+    "cozy 90s romantic comedy",
 ]
 
 TOT_EXAMPLE_QUERIES = [
     "a guy wakes up every day in the same day and relives it",
     "a man lives inside a fake TV show town without knowing everyone is an actor",
     "three engineering college friends and one runs away to become a photographer",
+    "a thief enters people's dreams to plant an idea in someone's mind",
+    "a boy discovers a hidden magical school and plays a flying broomstick sport",
+    "a shipwrecked boy survives on a lifeboat in the ocean with a Bengal tiger",
 ]
 
 
@@ -80,7 +92,10 @@ def get_search_resources():
 
 
 def _enrich_results(
-    results: pd.DataFrame, query: str, watch_region: str
+    results: pd.DataFrame,
+    query: str,
+    watch_region: str,
+    group_requests: list[tuple[str, str]] | None = None,
 ) -> list[dict]:
     """Fetch posters, watch providers, and explanations in parallel."""
     if results.empty:
@@ -102,7 +117,10 @@ def _enrich_results(
                 else inner.submit(get_poster_url, movie_id, title, year or "")
             )
             f_prov = inner.submit(get_watch_providers, movie_id, watch_region)
-            f_exp = inner.submit(explain_recommendation, query, row)
+            if group_requests:
+                f_exp = inner.submit(explain_group_compromise, group_requests, row)
+            else:
+                f_exp = inner.submit(explain_recommendation, query, row)
             return {
                 "poster_url": preset_poster or f_poster.result(),
                 "providers": f_prov.result(),
@@ -192,21 +210,38 @@ def render_movie_card(
 
             st.info(f"**Why this movie?** {explanation}")
 
-            c1, c2, c3, c4, c5 = st.columns([1.15, 1.15, 1.15, 1.15, 1.2])
-            c1.metric("Overall Match (Combined)", f"{row['final_score'] * 100:.0f}%")
-            c2.metric("Story & Vibe (Plot fit)", f"{row['sim_score'] * 100:.0f}%")
-            c3.metric("Genre & Tags (Exact hits)", f"{row['overlap_score'] * 100:.0f}%")
-            c4.metric("Audience Score (Ratings)", f"{row['rating_score'] * 100:.0f}%")
-            with c5:
-                st.write("")
-                if st.button(
-                    "More like this",
-                    key=f"more_like_{key_prefix}_{movie_id}_{idx_pos}",
-                    width="stretch",
-                ):
-                    st.session_state["more_like_idx"] = int(row["df_index"])
-                    st.session_state["more_like_title"] = title
-                    st.rerun()
+            friend_scores = row.get("friend_scores")
+            if isinstance(friend_scores, dict) and friend_scores:
+                cols = st.columns(len(friend_scores) + 2)
+                cols[0].metric("Group Match", f"{row['group_score'] * 100:.0f}%")
+                for i, (fname, fscore) in enumerate(friend_scores.items(), start=1):
+                    cols[i].metric(f"{fname} Match", f"{fscore * 100:.0f}%")
+                with cols[-1]:
+                    st.write("")
+                    if st.button(
+                        "More like this",
+                        key=f"more_like_{key_prefix}_{movie_id}_{idx_pos}",
+                        width="stretch",
+                    ):
+                        st.session_state["more_like_idx"] = int(row["df_index"])
+                        st.session_state["more_like_title"] = title
+                        st.rerun()
+            else:
+                c1, c2, c3, c4, c5 = st.columns([1.15, 1.15, 1.15, 1.15, 1.2])
+                c1.metric("Overall Match (Combined)", f"{row['final_score'] * 100:.0f}%")
+                c2.metric("Story & Vibe (Plot fit)", f"{row['sim_score'] * 100:.0f}%")
+                c3.metric("Genre & Tags (Exact hits)", f"{row['overlap_score'] * 100:.0f}%")
+                c4.metric("Audience Score (Ratings)", f"{row['rating_score'] * 100:.0f}%")
+                with c5:
+                    st.write("")
+                    if st.button(
+                        "More like this",
+                        key=f"more_like_{key_prefix}_{movie_id}_{idx_pos}",
+                        width="stretch",
+                    ):
+                        st.session_state["more_like_idx"] = int(row["df_index"])
+                        st.session_state["more_like_title"] = title
+                        st.rerun()
 
 
 def main() -> None:
@@ -322,19 +357,26 @@ def main() -> None:
                 )
         return
 
-    tab_search, tab_tot = st.tabs(
-        ["🔍 Conversational Search", "🧠 Tip-of-the-Tongue (Plot Memory)"]
+    tab_search, tab_tot, tab_group = st.tabs(
+        [
+            "🔍 Conversational Search",
+            "🧠 Tip-of-the-Tongue (Plot Memory)",
+            "🍿 Group Movie Night",
+        ]
     )
 
     with tab_search:
-        # Example query buttons
+        # Example query buttons (4 per row)
         st.caption("Try an example:")
-        ex_cols = st.columns(len(EXAMPLE_QUERIES))
-        for i, ex in enumerate(EXAMPLE_QUERIES):
-            if ex_cols[i].button(ex, key=f"ex_{i}", width="stretch"):
-                st.session_state["query_text"] = ex
-                st.session_state["more_like_idx"] = None
-                st.rerun()
+        for row_start in range(0, len(EXAMPLE_QUERIES), 4):
+            row_items = EXAMPLE_QUERIES[row_start : row_start + 4]
+            ex_cols = st.columns(len(row_items))
+            for offset, ex in enumerate(row_items):
+                idx_ex = row_start + offset
+                if ex_cols[offset].button(ex, key=f"ex_{idx_ex}", width="stretch"):
+                    st.session_state["query_text"] = ex
+                    st.session_state["more_like_idx"] = None
+                    st.rerun()
 
         # Search bar
         with st.form("search_form", clear_on_submit=False):
@@ -437,11 +479,14 @@ def main() -> None:
             "and we'll search movie plots directly to find the title."
         )
         st.caption("Try a vague memory:")
-        tot_cols = st.columns(len(TOT_EXAMPLE_QUERIES))
-        for i, ex in enumerate(TOT_EXAMPLE_QUERIES):
-            if tot_cols[i].button(ex, key=f"tot_ex_{i}", width="stretch"):
-                st.session_state["tot_query_text"] = ex
-                st.rerun()
+        for row_start in range(0, len(TOT_EXAMPLE_QUERIES), 3):
+            row_items = TOT_EXAMPLE_QUERIES[row_start : row_start + 3]
+            tot_cols = st.columns(len(row_items))
+            for offset, ex in enumerate(row_items):
+                idx_tot = row_start + offset
+                if tot_cols[offset].button(ex, key=f"tot_ex_{idx_tot}", width="stretch"):
+                    st.session_state["tot_query_text"] = ex
+                    st.rerun()
 
         with st.form("tot_form", clear_on_submit=False):
             tot_col, tot_btn_col = st.columns([5, 1])
@@ -510,6 +555,125 @@ def main() -> None:
                         enriched=enr,
                         key_prefix="tot",
                         full_overview=True,
+                    )
+
+    with tab_group:
+        st.markdown(
+            "Watching together? Each friend types what they feel like watching, "
+            "and we'll find the **best compromise movie** that keeps everyone happy."
+        )
+
+        demo_defaults = [
+            ("Aman", "sci-fi space adventure"),
+            ("Riya", "funny feel-good comedy"),
+            ("Kunal", "mind-bending suspense thriller"),
+            ("Neha", "emotional family drama"),
+        ]
+        if "group_submitted" not in st.session_state:
+            st.session_state["group_submitted"] = False
+
+        top_c1, top_c2, top_c3 = st.columns([1.2, 2.2, 1.2])
+        num_friends = top_c1.selectbox("Friends watching", [2, 3, 4], index=1)
+        group_mode_label = top_c2.radio(
+            "Compromise Strategy",
+            [
+                "Fair Compromise (Best worst-case — nobody hates it)",
+                "Average Vibe (Blend everyone's tastes equally)",
+            ],
+            horizontal=True,
+        )
+        group_mode = "fair" if group_mode_label.startswith("Fair") else "average"
+
+        if top_c3.button("Load Demo Group", key="load_demo_group", width="stretch"):
+            for i in range(4):
+                st.session_state[f"grp_name_{i}"] = demo_defaults[i][0]
+                st.session_state[f"grp_query_{i}"] = demo_defaults[i][1]
+            st.session_state["group_submitted"] = True
+            st.rerun()
+
+        with st.form("group_form", clear_on_submit=False):
+            friend_inputs: list[tuple[str, str]] = []
+            for i in range(num_friends):
+                nc, qc = st.columns([1, 3])
+                fname = nc.text_input(
+                    f"Friend {i + 1} Name",
+                    value=st.session_state.get(f"grp_name_{i}", demo_defaults[i][0]),
+                    key=f"grp_name_in_{i}",
+                )
+                fquery = qc.text_input(
+                    f"What {fname or f'Friend {i + 1}'} wants to watch",
+                    value=st.session_state.get(f"grp_query_{i}", ""),
+                    placeholder=f"e.g., {demo_defaults[i][1]}",
+                    key=f"grp_query_in_{i}",
+                )
+                friend_inputs.append((fname.strip() or f"Friend {i + 1}", fquery.strip()))
+
+            grp_submit = st.form_submit_button(
+                "Find Group Movie", type="primary", width="stretch"
+            )
+
+        if grp_submit:
+            for i, (fname, fquery) in enumerate(friend_inputs):
+                st.session_state[f"grp_name_{i}"] = fname
+                st.session_state[f"grp_query_{i}"] = fquery
+            st.session_state["group_submitted"] = True
+
+        active_friends = [
+            (
+                st.session_state.get(f"grp_name_{i}", demo_defaults[i][0]),
+                st.session_state.get(f"grp_query_{i}", "").strip(),
+            )
+            for i in range(num_friends)
+        ]
+        active_friends = [(n, q) for n, q in active_friends if q]
+
+        if not st.session_state.get("group_submitted") or len(active_friends) < 2:
+            st.info("Enter preferences for at least **2 friends** above (or click **Load Demo Group**) to find a movie everyone enjoys.")
+        else:
+            with st.spinner("Finding the best compromise movie for the group..."):
+                friend_vecs = [
+                    (name, q, encode_query(q, model)) for name, q in active_friends
+                ]
+                has_sidebar_filter = (
+                    selected_lang != "All"
+                    or bool(selected_genres)
+                    or selected_years != (min_yr, max_yr)
+                )
+                grp_results = rank_group_candidates(
+                    df,
+                    embeddings,
+                    index,
+                    friend_queries=friend_vecs,
+                    mode=group_mode,
+                    language=None if selected_lang == "All" else selected_lang,
+                    genres=selected_genres or None if has_sidebar_filter else None,
+                    year_range=selected_years if has_sidebar_filter else None,
+                    top_n=num_results,
+                    norm_ratings=norm_ratings,
+                )
+
+            if grp_results.empty:
+                st.warning("No group matches found with current sidebar filters. Try relaxing them.")
+            else:
+                st.success(
+                    f"Best group picks for **{', '.join(n for n, _ in active_friends)}**:"
+                )
+                with st.spinner("Loading posters, streaming info, and compromise explanations..."):
+                    grp_enriched = _enrich_results(
+                        grp_results,
+                        "",
+                        watch_region,
+                        group_requests=active_friends,
+                    )
+                for pos, ((_, row), enr) in enumerate(
+                    zip(grp_results.iterrows(), grp_enriched), start=1
+                ):
+                    render_movie_card(
+                        row,
+                        pos,
+                        watch_region=watch_region,
+                        enriched=enr,
+                        key_prefix="group",
                     )
 
 

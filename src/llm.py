@@ -270,3 +270,57 @@ def explain_recommendation(query: str, movie: dict[str, Any]) -> str:
     cache[cache_key] = explanation
     _save_explanation_cache(cache)
     return explanation
+
+
+def explain_group_compromise(
+    friend_requests: list[tuple[str, str]], movie: dict[str, Any]
+) -> str:
+    """Return a grounded one-sentence explanation of how `movie` satisfies the group."""
+    movie_id = str(movie.get("id", movie.get("title", "")))
+    req_summary = " | ".join(f"{name}: {req}" for name, req in friend_requests)
+    cache_key = f"group::{req_summary.lower()}::{movie_id}"
+    cache = _load_explanation_cache()
+    if cache_key in cache:
+        return cache[cache_key]
+
+    names = ", ".join(name for name, _ in friend_requests)
+    year = int(movie.get("release_year") or 0)
+    year_str = f"{year} " if year > 0 else ""
+    genres = str(movie.get("genres", "")).strip() or "feature"
+    rating = float(movie.get("vote_average") or 0.0)
+    rating_part = f" (rated {rating:.1f}/10)" if rating > 0 else ""
+    fallback = (
+        f"This {year_str}{genres} film{rating_part} offers a middle ground "
+        f"that blends what {names} are looking for."
+    )
+
+    model = _get_gemini_model()
+    if model is None:
+        cache[cache_key] = fallback
+        _save_explanation_cache(cache)
+        return fallback
+
+    prompt = (
+        "Write ONE concise sentence (max 32 words) explaining how the movie below "
+        "satisfies a group of friends watching together (e.g. 'Everyone gets something: ...').\n"
+        "STRICT RULES:\n"
+        "- Mention each friend by name.\n"
+        "- Use ONLY facts explicitly present in the metadata below.\n"
+        "- Do NOT invent plot details or actors.\n\n"
+        f"Friends' requests: {req_summary}\n"
+        f"Title: {movie.get('title', '')}\n"
+        f"Year: {movie.get('release_year', '')}\n"
+        f"Genres: {movie.get('genres', '')}\n"
+        f"Overview: {movie.get('overview', '')}\n"
+    )
+    try:
+        response = model.generate_content(prompt)
+        explanation = response.text.strip().replace("\n", " ")
+        if not explanation:
+            explanation = fallback
+    except Exception:
+        explanation = fallback
+
+    cache[cache_key] = explanation
+    _save_explanation_cache(cache)
+    return explanation
