@@ -7,20 +7,17 @@ Search across **6,051 movies** (English + Hindi, up to 2026) using natural-langu
 
 ##  Key Features
 
-- ** Movie Recommendation (English & Hindi)**:
+- * Movie Recommendation (English & Hindi)*:
   - Uses `paraphrase-multilingual-MiniLM-L12-v2` + FAISS (`IndexFlatIP`) to understand natural-language queries in English and Hindi (including Devanagari script like *"रोमांटिक कॉमेडी फिल्म"*).
-  - **Query Understanding & Reference Blending**: Extracts optional language, genre, year range, and `"like <movie>"` references (via Gemini API or rule-based fallback), blending reference movie embeddings into the search vector.
-  - **Hybrid Ranking**: Combines Story & Vibe Match (semantic similarity), Genre & Tag Match (overlap), and Audience Rating (IMDB-style weighted rating), all adjustable via plain-English sidebar sliders.
-- ** Tip-of-the-Tongue (Plot Memory)**:
+  - *Query Understanding & Reference Blending*: Extracts optional language, genre, year range, and `"like <movie>"` references (via Gemini API or rule-based fallback), blending reference movie embeddings into the search vector.
+  - *Hybrid Ranking*: Combines Story & Vibe Match (semantic similarity), Genre & Tag Match (overlap), and Audience Rating (IMDB-style weighted rating), all adjustable via plain-English sidebar sliders.
+- *Tip-of-the-Tongue (Plot Memory)*:
   - Dedicated mode for vague scene memories (e.g., *"a guy wakes up every day in the same day and relives it"*), using plot-first weights (`85%` plot similarity) and full plot overviews.
-- ** Group Movie Night Mode**:
+- *Group Movie Night Mode*:
   - Lets 2–4 friends enter what they want to watch and finds the best compromise movie using **Fair Compromise** (maximizing the worst-case match so nobody is left out) or **Average Vibe**, with per-friend match percentages and a group compromise explanation.
-- ** Posters, Streaming Availability & "More Like This"**:
+- *Posters, Streaming Availability & "More Like This"*:
   - Fetches and caches movie posters (with title/year search fallback and PIL placeholders) and regional streaming/rent providers (`IN`, `US`, `GB`, `CA`, `AU`) via TMDB Watch Providers API.
   - Supports one-click **"More like this"** item-to-item similarity and parallel API fetching for fast responses.
-- ** Reproducible Evaluation**:
-  - `src/evaluate.py` compares **TF-IDF**, **Embeddings-only**, and **Hybrid** across 20 diverse queries using Precision@5.
-
 ---
 
 ##  System Architecture
